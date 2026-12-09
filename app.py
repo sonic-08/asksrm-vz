@@ -1,10 +1,7 @@
 import logging
 import os
-import uvicorn
-from backend.app import app as fastapi_app
 
-logger = logging.getLogger(__name__)
-
+# Import spaces first so ZeroGPU patches Gradio/PyTorch before initialization
 try:
     import spaces  # type: ignore
 
@@ -14,9 +11,15 @@ except Exception:
     def gpu_decorator(fn):
         return fn
 
+import uvicorn
+from backend.app import app as fastapi_app, register_backend
+from backend.rag_service import warmup_rag
+
+logger = logging.getLogger(__name__)
 
 try:
     import gradio as gr
+    import gradio.routes as gr_routes
 
     @gpu_decorator
     def zero_gpu_ping() -> str:
@@ -33,19 +36,35 @@ try:
         ping_out = gr.Textbox(label="Status")
         ping_btn.click(fn=zero_gpu_ping, outputs=ping_out)
 
-    app = gr.mount_gradio_app(fastapi_app, demo, path="/ui")
+    _orig_create_app = gr_routes.App.create_app
+
+    def _create_app_with_backend(*args, **kwargs):
+        gradio_app = _orig_create_app(*args, **kwargs)
+        if not getattr(gradio_app.state, "_asksrm_registered", False):
+            register_backend(gradio_app, include_root=False)
+            gradio_app.state._asksrm_registered = True
+        return gradio_app
+
+    gr_routes.App.create_app = _create_app_with_backend
+    app = fastapi_app
 except ImportError:
+    gr = None
+    demo = None
     app = fastapi_app
 
 
 if __name__ == "__main__":
-    port = int(os.getenv("GRADIO_SERVER_PORT") or os.getenv("PORT") or 7860)
-    host = os.getenv("HOST", "0.0.0.0")
-    logger.info(
-        "Starting AskSRM backend on %s:%s (GRADIO_SERVER_PORT=%s, PORT=%s)",
-        host,
-        port,
-        os.getenv("GRADIO_SERVER_PORT"),
-        os.getenv("PORT"),
-    )
-    uvicorn.run(app, host=host, port=port)
+    try:
+        logger.info("Pre-warming RAG embedding model and ChromaDB...")
+        warmup_rag()
+        logger.info("RAG warmup complete")
+    except Exception as exc:
+        logger.warning("RAG warmup skipped during startup: %s", exc)
+
+    if gr is not None and demo is not None:
+        # Let Gradio + ZeroGPU pick the bound port cleanly (handles ZeroGPU proxy on 7860)
+        demo.launch(server_name="0.0.0.0")
+    else:
+        port = int(os.getenv("GRADIO_SERVER_PORT") or os.getenv("PORT") or 7860)
+        host = os.getenv("HOST", "0.0.0.0")
+        uvicorn.run(app, host=host, port=port)
