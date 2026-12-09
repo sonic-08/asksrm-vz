@@ -1,0 +1,25 @@
+#Backend
+fastapi
+uvicorn[standard]
+pydantic
+python-dotenv
+
+## LLM 
+langchain
+langchain-core
+langchain-groq
+
+#RAG / Hugging Face Embeddings
+langchain-community
+langchain-huggingface
+sentence-transformers
+
+#Vector Database
+chromadb
+langchain-chroma
+
+#PDF Processing
+pypdf
+PyMuPDF
+
+
