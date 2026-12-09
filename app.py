@@ -1,6 +1,8 @@
 import logging
 import os
 
+os.environ.setdefault("GRADIO_SSR_MODE", "false")
+
 # Import spaces first so ZeroGPU patches Gradio/PyTorch before initialization
 try:
     import spaces  # type: ignore
@@ -86,8 +88,8 @@ if __name__ == "__main__":
         logger.warning("RAG warmup skipped during startup: %s", exc)
 
     if gr is not None and demo is not None:
-        # Let Gradio + ZeroGPU pick the bound port cleanly (handles ZeroGPU proxy on 7860)
-        demo.launch(server_name="0.0.0.0", prevent_thread_lock=True)
+        # Disable Node SSR proxy so FastAPI/Gradio serves port 7860 directly
+        demo.launch(server_name="0.0.0.0", ssr_mode=False, prevent_thread_lock=True)
         live_app = (
             getattr(demo, "app", None)
             or getattr(getattr(demo, "server", None), "app", None)
