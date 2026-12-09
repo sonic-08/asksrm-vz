@@ -17,6 +17,32 @@ from backend.rag_service import warmup_rag
 
 logger = logging.getLogger(__name__)
 
+
+def _ensure_route_precedence(gradio_app) -> None:
+    if gradio_app is None:
+        return
+    backend_paths = {"/documents", "/health", "/chat", "/chat/stream"}
+    routes = gradio_app.router.routes
+    prioritized = [r for r in routes if getattr(r, "path", None) in backend_paths]
+    others = [r for r in routes if getattr(r, "path", None) not in backend_paths]
+    if prioritized:
+        routes[:] = prioritized + others
+    logger.info(
+        "Leading routes on %s: %s",
+        type(gradio_app).__name__,
+        [getattr(r, "path", None) for r in routes[:8]],
+    )
+
+
+def _attach_to_gradio_app(gradio_app) -> None:
+    if gradio_app is None:
+        return
+    if not getattr(gradio_app.state, "_asksrm_registered", False):
+        register_backend(gradio_app, include_root=False)
+        gradio_app.state._asksrm_registered = True
+    _ensure_route_precedence(gradio_app)
+
+
 try:
     import gradio as gr
     import gradio.routes as gr_routes
@@ -40,9 +66,7 @@ try:
 
     def _create_app_with_backend(*args, **kwargs):
         gradio_app = _orig_create_app(*args, **kwargs)
-        if not getattr(gradio_app.state, "_asksrm_registered", False):
-            register_backend(gradio_app, include_root=False)
-            gradio_app.state._asksrm_registered = True
+        _attach_to_gradio_app(gradio_app)
         return gradio_app
 
     gr_routes.App.create_app = _create_app_with_backend
@@ -63,7 +87,15 @@ if __name__ == "__main__":
 
     if gr is not None and demo is not None:
         # Let Gradio + ZeroGPU pick the bound port cleanly (handles ZeroGPU proxy on 7860)
-        demo.launch(server_name="0.0.0.0")
+        demo.launch(server_name="0.0.0.0", prevent_thread_lock=True)
+        live_app = (
+            getattr(demo, "app", None)
+            or getattr(getattr(demo, "server", None), "app", None)
+            or getattr(getattr(getattr(demo, "server", None), "config", None), "loaded_app", None)
+        )
+        _attach_to_gradio_app(live_app)
+        logger.info("AskSRM + Gradio running on port %s", getattr(demo, "server_port", None))
+        demo.block_thread()
     else:
         port = int(os.getenv("GRADIO_SERVER_PORT") or os.getenv("PORT") or 7860)
         host = os.getenv("HOST", "0.0.0.0")

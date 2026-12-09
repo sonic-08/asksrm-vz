@@ -175,7 +175,7 @@ def register_backend(target_app: FastAPI, include_root: bool = True) -> FastAPI:
         del target_app.router.routes[before_len:]
         target_app.router.routes[:0] = new_routes
 
-    target_app.middleware_stack = None
+    target_app.middleware_stack = target_app.build_middleware_stack() if not include_root else None
     return target_app
 
 
